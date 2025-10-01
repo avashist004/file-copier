@@ -1,0 +1,13 @@
+README.md
+pyproject.toml
+app/__init__.py
+app/config.py
+app/copier.py
+app/main.py
+app/state.py
+file_copier.egg-info/PKG-INFO
+file_copier.egg-info/SOURCES.txt
+file_copier.egg-info/dependency_links.txt
+file_copier.egg-info/requires.txt
+file_copier.egg-info/top_level.txt
+tests/test_copier.py

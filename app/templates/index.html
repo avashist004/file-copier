@@ -1,0 +1,388 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>File Copier</title>
+    <link rel="stylesheet" href="/static/styles.css" />
+  </head>
+  <body>
+    <header>
+      <h1>File Copier</h1>
+      <p>Sidebar navigation · Quick path editing on Home · Efficient sync.</p>
+    </header>
+
+    <div class="layout">
+      <aside class="sidebar" aria-label="Main navigation">
+        <nav>
+          <a href="#" class="nav-link active" data-section="home-section">Home</a>
+          <a href="#" class="nav-link" data-section="config-section">Configuration</a>
+        </nav>
+      </aside>
+      <main class="content" id="main-content">
+        <section id="home-section" class="section active" aria-labelledby="home-heading">
+          <div class="panel">
+            <h2 id="home-heading">Paths</h2>
+            <form id="paths-form" class="inline-form">
+              <label>
+                Source Directory
+                <div class="path-input-wrapper">
+                  <input type="text" name="source_dir" required />
+                  <button type="button" class="browse-btn" data-target="source_dir">Browse</button>
+                </div>
+              </label>
+              <label>
+                Destination Directory
+                <div class="path-input-wrapper">
+                  <input type="text" name="destination_dir" required />
+                  <button type="button" class="browse-btn" data-target="destination_dir">Browse</button>
+                </div>
+              </label>
+              <!-- Directory Browser Modal relocated lower in DOM -->
+            </form>
+          </div>
+
+          <div id="dir-modal" class="dir-modal" aria-hidden="true">
+            <div class="dir-modal-backdrop" data-close="true"></div>
+            <div class="dir-modal-dialog" role="dialog" aria-modal="true" aria-labelledby="dir-modal-title">
+              <header class="dir-modal-header">
+                <h3 id="dir-modal-title">Select Directory</h3>
+                <button type="button" class="close-modal" data-close="true">×</button>
+              </header>
+              <div class="dir-modal-body">
+                <div class="dir-path-bar">
+                  <button type="button" id="dir-up" title="Go up">⬆</button>
+                  <code id="dir-current">&nbsp;</code>
+                </div>
+                <div id="dir-drives" class="dir-drives"></div>
+                <ul id="dir-list" class="dir-list"></ul>
+              </div>
+              <footer class="dir-modal-footer">
+                <button type="button" id="dir-select" disabled>Select</button>
+                <button type="button" data-close="true">Cancel</button>
+              </footer>
+            </div>
+          </div>
+          <div class="panel">
+            <div class="form-actions">
+              <button type="submit" form="paths-form">Save Paths</button>
+              <div id="paths-status" class="status"></div>
+            </div>
+          </div>
+
+            <div class="panel">
+              <h2>Operations</h2>
+              <div class="actions">
+                <button id="scan-modified">Scan Modified Files</button>
+                <button id="copy-modified">Copy Modified Files</button>
+                <button id="copy-all-overwrite">Copy Everything (Overwrite)</button>
+                <button id="copy-all-skip">Copy Everything (Skip Existing)</button>
+              </div>
+              <div id="operation-status" class="status"></div>
+            </div>
+
+            <div class="panel">
+              <h2>Modified Files</h2>
+              <p class="hint">
+                Files detected as new or changed since the last sync. Run "Copy Modified Files" to sync only these items.
+              </p>
+              <table id="modified-table">
+                <thead>
+                  <tr>
+                    <th>Path</th>
+                    <th>Size</th>
+                    <th>Reason</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td colspan="3" class="placeholder">No data yet. Scan to refresh.</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+        </section>
+
+        <section id="config-section" class="section" aria-labelledby="config-heading">
+          <form id="config-form" class="panel">
+            <h2 id="config-heading">Configuration</h2>
+            <label class="checkbox">
+              <input type="checkbox" name="overwrite_by_default" />
+              Overwrite existing files by default
+            </label>
+            <label>
+              Max Workers
+              <input type="number" name="max_workers" min="1" />
+            </label>
+            <button type="submit">Save Configuration</button>
+            <div id="config-status" class="status"></div>
+          </form>
+        </section>
+      </main>
+    </div>
+
+    <footer>
+      <small>Runs on FastAPI · Optimized for concurrent file copy.</small>
+    </footer>
+
+    <script>
+      const navLinks = document.querySelectorAll('.nav-link');
+      const sections = document.querySelectorAll('.section');
+      navLinks.forEach((link) => {
+        link.addEventListener('click', (e) => {
+          e.preventDefault();
+          navLinks.forEach(l => l.classList.remove('active'));
+            sections.forEach(s => s.classList.remove('active'));
+            link.classList.add('active');
+            document.getElementById(link.dataset.section).classList.add('active');
+        });
+      });
+
+      const configForm = document.getElementById('config-form');
+      const pathsForm = document.getElementById('paths-form');
+      const modifiedTableBody = document.querySelector('#modified-table tbody');
+      const operationStatus = document.getElementById('operation-status');
+      const configStatus = document.getElementById('config-status');
+      const pathsStatus = document.getElementById('paths-status');
+
+      // Directory modal logic restored
+      const dirModal = document.getElementById('dir-modal');
+      const dirList = document.getElementById('dir-list');
+      const dirDrives = document.getElementById('dir-drives');
+      const dirCurrent = document.getElementById('dir-current');
+      const dirUp = document.getElementById('dir-up');
+      const dirSelectBtn = document.getElementById('dir-select');
+      let dirTargetInput = null;
+      let selectedPath = null;
+
+      function openDirModal(target) {
+        dirTargetInput = target;
+        selectedPath = null;
+        dirSelectBtn.disabled = true;
+        dirModal.classList.add('open');
+        loadDirectory(null);
+      }
+      function closeDirModal() { dirModal.classList.remove('open'); }
+      async function loadDirectory(path) {
+        const params = path ? `?path=${encodeURIComponent(path)}` : '';
+        const res = await fetch(`/api/list-directories${params}`);
+        const data = await res.json();
+        dirCurrent.textContent = data.path || '[drives]';
+        dirDrives.innerHTML = '';
+        const parts = [];
+        if (data.drives && data.drives.length) {
+          parts.push('<div class="drives-group"><strong>Drives:</strong> ' + data.drives.map(d => `<button type="button" class="drive-btn" data-drive="${d}">${d}</button>`).join(' ') + '</div>');
+        }
+        if (data.devices && data.devices.length) {
+          parts.push('<div class="devices-group"><strong>Devices:</strong> ' + data.devices.map(dev => `<span class="device-item" title="Not accessible as standard filesystem path">${dev.name}</span>`).join(' ') + '</div>');
+        }
+        dirDrives.innerHTML = parts.join('');
+        dirList.innerHTML = '';
+        if (data.directories) {
+          for (const d of data.directories) {
+            const li = document.createElement('li');
+            li.textContent = d.name;
+            li.dataset.path = d.path;
+            li.addEventListener('click', () => {
+              selectedPath = d.path;
+              dirSelectBtn.disabled = false;
+              [...dirList.children].forEach(c => c.classList.remove('selected'));
+              li.classList.add('selected');
+            });
+            li.addEventListener('dblclick', () => loadDirectory(d.path));
+            dirList.appendChild(li);
+          }
+        }
+        dirUp.disabled = !data.parent;
+        dirUp.onclick = () => data.parent && loadDirectory(data.parent);
+        dirDrives.querySelectorAll('.drive-btn').forEach(b => b.addEventListener('click', () => loadDirectory(b.dataset.drive)));
+      }
+      document.querySelectorAll('.browse-btn').forEach(b => b.addEventListener('click', () => openDirModal(b.dataset.target)));
+      dirModal.querySelectorAll('[data-close="true"]').forEach(el => el.addEventListener('click', closeDirModal));
+      dirSelectBtn.addEventListener('click', () => {
+        if (dirTargetInput && selectedPath) {
+          pathsForm[dirTargetInput].value = selectedPath;
+          closeDirModal();
+        }
+      });
+      dirModal.addEventListener('keydown', e => { if (e.key === 'Escape') closeDirModal(); });
+
+      async function fetchConfig() {
+        const response = await fetch('/api/config');
+        if (!response.ok) {
+          throw new Error('Failed to load configuration');
+        }
+        return response.json();
+      }
+
+      function formatBytes(bytes) {
+        if (bytes === 0) return '0 B';
+        const k = 1024;
+        const sizes = ['B', 'KB', 'MB', 'GB', 'TB'];
+        const i = Math.floor(Math.log(bytes) / Math.log(k));
+        return parseFloat((bytes / Math.pow(k, i)).toFixed(2)) + ' ' + sizes[i];
+      }
+
+      function renderConfig(config) {
+        // Paths form
+        pathsForm.source_dir.value = config.source_dir || '';
+        pathsForm.destination_dir.value = config.destination_dir || '';
+        // Config form
+        configForm.overwrite_by_default.checked = Boolean(config.overwrite_by_default);
+        configForm.max_workers.value = config.max_workers || '';
+      }
+
+      function readPathsFromDOM() {
+        return {
+          source_dir: pathsForm.source_dir.value,
+          destination_dir: pathsForm.destination_dir.value,
+        };
+      }
+
+      function readConfigFromDOM() {
+        return {
+            overwrite_by_default: configForm.overwrite_by_default.checked,
+            max_workers: Number(configForm.max_workers.value || '0')
+        };
+      }
+
+      function buildPayload(partial) {
+        // Combine with what is currently on the page (DOM acts as single source of truth once loaded)
+        const paths = readPathsFromDOM();
+        const cfg = readConfigFromDOM();
+        return { ...paths, ...cfg, ...partial };
+      }
+
+      function renderModified(files) {
+        modifiedTableBody.innerHTML = '';
+        if (!files.length) {
+          const row = document.createElement('tr');
+          row.innerHTML = '<td colspan="3" class="placeholder">No modified files detected.</td>';
+          modifiedTableBody.appendChild(row);
+          return;
+        }
+
+        for (const file of files) {
+          const row = document.createElement('tr');
+          row.innerHTML = `
+            <td>${file.relative_path}</td>
+            <td>${formatBytes(file.size)}</td>
+            <td>${file.reason.replaceAll('_', ' ')}</td>
+          `;
+          modifiedTableBody.appendChild(row);
+        }
+      }
+
+      function renderSummary(summary) {
+        operationStatus.classList.add('visible');
+        const { copied_count, skipped_count, failed_count, total_bytes_copied, elapsed_seconds } = summary;
+        operationStatus.textContent = `Copied: ${copied_count}, Skipped: ${skipped_count}, Failed: ${failed_count}, Bytes copied: ${formatBytes(total_bytes_copied)}, Time: ${elapsed_seconds.toFixed(2)}s`;
+      }
+
+      async function handleCopy(url, payload = {}) {
+        operationStatus.textContent = 'Working...';
+        operationStatus.classList.add('visible');
+        try {
+          const response = await fetch(url, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload),
+          });
+          const data = await response.json();
+          if (!response.ok) {
+            throw new Error(data.detail || 'Operation failed');
+          }
+          renderSummary(data);
+          await loadModified();
+        } catch (error) {
+          operationStatus.textContent = `Error: ${error.message}`;
+        }
+      }
+
+      async function loadModified() {
+        try {
+          const response = await fetch('/api/modified');
+          const data = await response.json();
+          if (!response.ok) {
+            throw new Error(data.detail || 'Failed to scan modified files');
+          }
+          renderModified(data.files || []);
+        } catch (error) {
+          operationStatus.textContent = `Error: ${error.message}`;
+        }
+      }
+
+      document.getElementById('scan-modified').addEventListener('click', () => {
+        operationStatus.textContent = 'Scanning for modified files...';
+        operationStatus.classList.add('visible');
+        loadModified();
+      });
+
+      document.getElementById('copy-modified').addEventListener('click', () => {
+        handleCopy('/api/copy-modified');
+      });
+
+      document.getElementById('copy-all-overwrite').addEventListener('click', () => {
+        handleCopy('/api/copy', { overwrite: true });
+      });
+
+      document.getElementById('copy-all-skip').addEventListener('click', () => {
+        handleCopy('/api/copy', { overwrite: false });
+      });
+
+      configForm.addEventListener('submit', async (event) => {
+        event.preventDefault();
+        const payload = buildPayload();
+        configStatus.textContent = 'Saving...';
+        configStatus.classList.add('visible');
+        try {
+          const response = await fetch('/api/config', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload),
+          });
+          const data = await response.json();
+          if (!response.ok) {
+            throw new Error(data.detail || 'Failed to save configuration');
+          }
+          renderConfig(data);
+          configStatus.textContent = 'Configuration saved.';
+        } catch (error) {
+          configStatus.textContent = `Error: ${error.message}`;
+        }
+      });
+
+      pathsForm.addEventListener('submit', async (event) => {
+        event.preventDefault();
+        const payload = buildPayload();
+        pathsStatus.textContent = 'Saving paths...';
+        pathsStatus.classList.add('visible');
+        try {
+          const response = await fetch('/api/config', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload),
+          });
+          const data = await response.json();
+          if (!response.ok) {
+            throw new Error(data.detail || 'Failed to save configuration');
+          }
+          renderConfig(data);
+          pathsStatus.textContent = 'Paths saved.';
+        } catch (error) {
+          pathsStatus.textContent = `Error: ${error.message}`;
+        }
+      });
+
+      (async () => {
+        try {
+          const config = await fetchConfig();
+          renderConfig(config);
+        } catch (error) {
+          configStatus.textContent = error.message;
+          configStatus.classList.add('visible');
+        }
+      })();
+    </script>
+  </body>
+</html>

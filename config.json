@@ -1,0 +1,6 @@
+{
+  "source_dir": "C:\\installations\\workspaces\\file-copier\\This PC\\Abhishek's M53\\Internal storage\\DCIM",
+  "destination_dir": "D:\\Abhishek\\Personal\\My Photos\\Phone Camera Pics\\Samsung M53",
+  "overwrite_by_default": false,
+  "max_workers": 5
+}
