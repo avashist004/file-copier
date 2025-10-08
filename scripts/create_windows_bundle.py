@@ -212,6 +212,37 @@ def build_executable(python: str) -> Path:
     # Write a config file if not present (users can edit defaults)
     if not CONFIG_FILE.exists():
         CONFIG_FILE.write_text("host=127.0.0.1\nport=8000\n", encoding="utf-8")
+    # Create a small build zip that contains only the mutable runtime resources
+    # and a simple config file so Windows users can deploy the internal_
+    # folder and configure the exe's default host/port without replacing the exe.
+    try:
+        build_zip_root = DIST_DIR / "file-copier-build"
+        if build_zip_root.exists():
+            shutil.rmtree(build_zip_root, ignore_errors=True)
+        build_zip_root.mkdir(parents=True, exist_ok=True)
+
+        # copy internal_ folder
+        if INTERNAL_DIR.exists():
+            shutil.copytree(INTERNAL_DIR, build_zip_root / INTERNAL_DIR.name)
+
+        # copy config file
+        if CONFIG_FILE.exists():
+            shutil.copy2(CONFIG_FILE, build_zip_root / CONFIG_FILE.name)
+
+        # include bundle README for convenience
+        readme_bundle = DIST_DIR / "README_bundle.txt"
+        if readme_bundle.exists():
+            shutil.copy2(readme_bundle, build_zip_root / readme_bundle.name)
+
+        archive_base = DIST_DIR / "file-copier-build"
+        if (archive_base.with_suffix('.zip')).exists():
+            (archive_base.with_suffix('.zip')).unlink()
+        shutil.make_archive(str(archive_base), "zip", root_dir=build_zip_root.parent, base_dir=build_zip_root.name)
+        # cleanup staging folder
+        shutil.rmtree(build_zip_root, ignore_errors=True)
+    except Exception:
+        # non-fatal: bundling the build zip failed; keep going
+        pass
     # Clean PyInstaller build artifacts we don't need
     for extra in (DIST_DIR / "build", DIST_DIR / f"{EXECUTABLE_NAME}.spec", DIST_DIR / "dist"):
         if isinstance(extra, Path) and extra.exists():

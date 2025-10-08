@@ -144,6 +144,26 @@ python scripts/create_windows_bundle.py --python C:\Python312\python.exe
 - Environment variables `FILE_COPIER_CONFIG_FILE` and `FILE_COPIER_STATE_FILE` still override defaults if set.
 - Executable build also provides `file-copier.config` for host/port defaults; edit before launch if desired.
 
+### Build-only zip (mutable runtime resources)
+
+When you build the executable the script also produces a small build archive named `file-copier-build.zip` in the `dist/` folder. This archive contains only the mutable runtime resources and a simple config file so you can update templates or configuration without replacing the `file-copier.exe` binary.
+
+Contents of `file-copier-build.zip`:
+
+- `internal_/` — mutable resources (templates, static, a copy of the `app` package, and a `sync_state.json` placeholder)
+- `file-copier.config` — default host and port read by the launcher/exe at startup
+- `README_bundle.txt` — quick usage notes
+
+Deployment steps:
+
+1. Copy `file-copier.exe` to the target machine.
+2. Extract `file-copier-build.zip` next to `file-copier.exe` so you have `file-copier.exe`, `file-copier.config`, and `internal_/` in the same folder.
+3. Edit `file-copier.config` to change host/port defaults (for example `host=0.0.0.0` and `port=9000`).
+4. Edit `internal_/config.json` or use the web UI to manage source/destination paths.
+5. Launch the exe (it will read `file-copier.config` and use `internal_/` for runtime assets).
+
+This lets you ship a stable single-file exe and update runtime assets independently of the binary.
+
 ## Project structure
 
 ```text
